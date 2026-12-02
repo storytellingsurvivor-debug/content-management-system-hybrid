@@ -71,6 +71,7 @@ export function HappyWallSection({
           client={client}
           environment={environment}
           table={table}
+          messageTable={messageTable}
           onSelectWall={setSelectedWall}
           onFeedback={onFeedback}
         />
