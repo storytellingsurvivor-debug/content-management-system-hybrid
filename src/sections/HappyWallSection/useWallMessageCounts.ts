@@ -1,71 +1,77 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useState } from "react";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import type { BlogRow } from "@/types/blog";
 import { detectMessageWallFk, inferMessageColumns } from "@/lib/happyWallSchema";
 
-// Message count per wall, for the walls currently on screen only (one cheap
-// HEAD count query per wall, cached so paging back does not refetch).
+const PAGE_SIZE = 1000; // PostgREST default max rows per request
+
+export interface WallMessageCounts {
+  // Keyed by wall id, or by slug when messages reference walls by slug.
+  counts: Record<string, number>;
+  keyBy: "id" | "slug";
+  loading: boolean;
+  ready: boolean; // false when there is no message table / FK to count with
+}
+
+// Message count for every wall, so the grid can sort and filter on it.
+// Reads only the FK column of the message table, 1000 rows at a time.
+// `reloadKey` changes (e.g. after Refresh) trigger a recount.
 export function useWallMessageCounts(
   client: SupabaseClient | null,
   messageTable: string | null,
   wallTable: string,
-  walls: { id: string; slug: string }[],
-): Record<string, number> {
-  const [fkField, setFkField] = useState<string | null>(null);
-  const [counts, setCounts] = useState<Record<string, number>>({});
+  reloadKey: unknown,
+): WallMessageCounts {
+  const [state, setState] = useState<WallMessageCounts>({
+    counts: {},
+    keyBy: "id",
+    loading: false,
+    ready: false,
+  });
 
-  // Find the column linking a message to its wall (probe one row).
   useEffect(() => {
     let cancelled = false;
-    setCounts({});
     (async () => {
       if (!client || !messageTable) {
-        if (!cancelled) setFkField(null);
+        if (!cancelled) setState({ counts: {}, keyBy: "id", loading: false, ready: false });
         return;
       }
-      const { data } = await client.from(messageTable).select("*").limit(1);
-      if (cancelled) return;
-      const columns = inferMessageColumns((data?.[0] ?? null) as BlogRow | null);
-      setFkField(detectMessageWallFk(columns, wallTable));
-    })();
-    return () => {
-      cancelled = true;
-    };
-  }, [client, messageTable, wallTable]);
-
-  const key = useMemo(() => walls.map((w) => w.id).join(","), [walls]);
-
-  useEffect(() => {
-    if (!client || !messageTable || !fkField) return;
-    const missing = walls.filter((w) => counts[w.id] === undefined);
-    if (missing.length === 0) return;
-    let cancelled = false;
-    (async () => {
-      const results = await Promise.all(
-        missing.map(async (w) => {
-          const value: string | number = /slug/i.test(fkField)
-            ? w.slug
-            : Number.isNaN(Number(w.id))
-              ? w.id
-              : Number(w.id);
-          const { count, error } = await client
-            .from(messageTable)
-            .select("*", { count: "exact", head: true })
-            .eq(fkField, value);
-          return [w.id, error ? 0 : (count ?? 0)] as const;
-        }),
+      setState((prev) => ({ ...prev, loading: true }));
+      const probe = await client.from(messageTable).select("*").limit(1);
+      const fk = detectMessageWallFk(
+        inferMessageColumns((probe.data?.[0] ?? null) as BlogRow | null),
+        wallTable,
       );
       if (cancelled) return;
-      setCounts((prev) => ({ ...prev, ...Object.fromEntries(results) }));
+      if (!fk) {
+        setState({ counts: {}, keyBy: "id", loading: false, ready: false });
+        return;
+      }
+      const counts: Record<string, number> = {};
+      for (let from = 0; ; from += PAGE_SIZE) {
+        const { data, error } = await client
+          .from(messageTable)
+          .select(fk)
+          .order(fk, { ascending: true })
+          .order("id", { ascending: true })
+          .range(from, from + PAGE_SIZE - 1);
+        if (cancelled) return;
+        if (error || !data) break;
+        for (const row of data as unknown as Record<string, unknown>[]) {
+          const key = String(row[fk] ?? "").trim();
+          if (key) counts[key] = (counts[key] ?? 0) + 1;
+        }
+        if (data.length < PAGE_SIZE) break;
+      }
+      if (cancelled) return;
+      setState({ counts, keyBy: /slug/i.test(fk) ? "slug" : "id", loading: false, ready: true });
     })();
     return () => {
       cancelled = true;
     };
-    // `counts` is read only to skip cached walls; refetch when the page changes.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [client, messageTable, fkField, key]);
+  }, [client, messageTable, wallTable, reloadKey]);
 
-  return counts;
+  return state;
 }

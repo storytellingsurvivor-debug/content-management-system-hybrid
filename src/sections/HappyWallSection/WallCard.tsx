@@ -7,6 +7,7 @@ import ChatBubbleOutlineIcon from "@mui/icons-material/ChatBubbleOutlined";
 import EventIcon from "@mui/icons-material/Event";
 import PublicIcon from "@mui/icons-material/Public";
 import LockOutlinedIcon from "@mui/icons-material/LockOutlined";
+import AutoAwesomeIcon from "@mui/icons-material/AutoAwesome";
 
 export interface WallCardData {
   value: string; // selection value understood by useAdaptiveTable ("id:<id>")
@@ -18,6 +19,7 @@ export interface WallCardData {
   eventDay: string;
   isPublic: boolean | null; // null when the table has no visibility column
   messageCount: number | null; // null while loading or when unknown
+  hasChoreography: boolean | null; // null when the table has no choreography column
 }
 
 interface WallCardProps {
@@ -190,6 +192,15 @@ export function WallCard({ wall, isSelected, onSelect }: WallCardProps) {
               >
                 <EventIcon sx={{ fontSize: 14 }} />
                 {eventDay}
+              </Box>
+            )}
+            {wall.hasChoreography && (
+              <Box
+                component="span"
+                sx={{ display: "flex", alignItems: "center", color: "secondary.main" }}
+                title="Has a bubbles choreography"
+              >
+                <AutoAwesomeIcon sx={{ fontSize: 14 }} />
               </Box>
             )}
             {wall.language && (
