@@ -7,13 +7,15 @@ import {
   Button,
   Divider,
   MenuItem,
+  Pagination,
   Paper,
-  Select,
+  Tab,
+  Tabs,
   TextField,
   Typography,
 } from "@mui/material";
 import type { SupabaseClient } from "@supabase/supabase-js";
-import type { BlogColumnDefinition, BlogRow } from "@/types/blog";
+import type { BlogColumnDefinition } from "@/types/blog";
 import type { EnvironmentLabel } from "@/types/connection";
 import {
   detectBackgroundFields,
@@ -33,6 +35,17 @@ import {
 import { AdaptiveField } from "./AdaptiveField";
 import { BackgroundPreview } from "./BackgroundPreview";
 import { useAdaptiveTable } from "./useAdaptiveTable";
+import { useWallMessageCounts } from "./useWallMessageCounts";
+import { WallCard, type WallCardData } from "./WallCard";
+
+const WALLS_PER_PAGE = 12;
+const EVENT_DAY_FIELDS = ["event_day", "event_date", "date"];
+
+// Usable as an <img src>: http(s) URL or an inline data:image.
+function imageSrc(value: unknown): string {
+  const v = str(value);
+  return /^(https?:\/\/|data:image\/)/i.test(v) ? v : "";
+}
 
 export interface SelectedWall {
   id: string;
@@ -45,6 +58,8 @@ interface WallManagerPanelProps {
   client: SupabaseClient | null;
   environment: EnvironmentLabel;
   table: string;
+  // Audience-message table (detected by the parent), used for message counts.
+  messageTable: string | null;
   onSelectWall: (wall: SelectedWall | null) => void;
   onFeedback: (message: string | null) => void;
 }
@@ -108,6 +123,7 @@ export function WallManagerPanel({
   client,
   environment,
   table,
+  messageTable,
   onSelectWall,
   onFeedback,
 }: WallManagerPanelProps) {
@@ -199,30 +215,63 @@ export function WallManagerPanel({
     [wall.rows, languageField, languageFilter, publicField, publicFilter],
   );
 
-  const wallOptions = useMemo(() => {
-    const toOption = (row: BlogRow) => {
-      const id = String(row.id ?? "").trim();
-      const label =
-        str(row.title_or_description) ||
-        str(row.name) ||
-        str(row.slug) ||
-        `wall #${id}`;
-      return { value: id ? `id:${id}` : "", label: `${label} (#${id})` };
-    };
-    const options = filteredRows.map(toOption);
-    // Keep the current selection listed even if the filters would hide it, so
-    // the dropdown value stays valid after filtering.
-    if (
-      wall.selectedId &&
-      !options.some((option) => option.value === wall.selectedId)
-    ) {
-      const selectedRow = wall.rows.find(
-        (row) => `id:${String(row.id ?? "").trim()}` === wall.selectedId,
-      );
-      if (selectedRow) options.unshift(toOption(selectedRow));
+  // Counts per visibility tab (language filter applied), shown in the tab labels.
+  const tabCounts = useMemo(() => {
+    let pub = 0;
+    let all = 0;
+    for (const row of wall.rows) {
+      if (languageField && languageFilter && str(row[languageField]) !== languageFilter) continue;
+      all += 1;
+      if (publicField && row[publicField] === true) pub += 1;
     }
-    return options;
-  }, [filteredRows, wall.rows, wall.selectedId]);
+    return { public: pub, private: all - pub, all };
+  }, [wall.rows, languageField, languageFilter, publicField]);
+
+  // Card grid: background artwork, uploaded image, title, messages, event day.
+  const [page, setPage] = useState(1);
+  useEffect(() => setPage(1), [languageFilter, publicFilter]);
+  const pageCount = Math.max(1, Math.ceil(filteredRows.length / WALLS_PER_PAGE));
+  const safePage = Math.min(page, pageCount);
+
+  const cardFields = useMemo(() => {
+    const names = new Set(wall.columns.map((c) => c.name));
+    return {
+      background: [background.desktop, background.generic, background.mobile].filter(
+        (n): n is string => Boolean(n),
+      ),
+      uploaded: wall.columns.find((c) => /upload/i.test(c.name) && /(image|img|photo)/i.test(c.name))?.name ?? null,
+      eventDay: EVENT_DAY_FIELDS.find((n) => names.has(n)) ?? null,
+    };
+  }, [wall.columns, background]);
+
+  const pageRows = useMemo(
+    () => filteredRows.slice((safePage - 1) * WALLS_PER_PAGE, safePage * WALLS_PER_PAGE),
+    [filteredRows, safePage],
+  );
+  const messageCounts = useWallMessageCounts(
+    client,
+    messageTable,
+    table,
+    useMemo(
+      () => pageRows.map((row) => ({ id: str(row.id), slug: str(row.slug) })),
+      [pageRows],
+    ),
+  );
+
+  const cards: WallCardData[] = pageRows.map((row) => {
+    const id = str(row.id);
+    return {
+      value: id ? `id:${id}` : "",
+      id,
+      title: str(row.title_or_description) || str(row.name) || str(row.slug) || `wall #${id}`,
+      backgroundUrl: cardFields.background.map((n) => imageSrc(row[n])).find(Boolean) ?? "",
+      uploadedImageUrl: cardFields.uploaded ? imageSrc(row[cardFields.uploaded]) : "",
+      language: languageField ? str(row[languageField]) : "",
+      eventDay: cardFields.eventDay ? str(row[cardFields.eventDay]) : "",
+      isPublic: publicField ? row[publicField] === true : null,
+      messageCount: messageTable ? (messageCounts[id] ?? null) : null,
+    };
+  });
 
   const title =
     str(wall.form.title_or_description) ||
@@ -253,7 +302,7 @@ export function WallManagerPanel({
         Walls — manage &amp; preview
       </Typography>
       <Typography variant="body2" color="text.secondary" sx={{ mb: 2 }}>
-        Pick a wall to edit its title, background artwork and settings. The
+        Click a wall card to edit its title, background artwork and settings. The
         selection is shared with the Messages and Bubbles choreography tabs.
       </Typography>
 
@@ -267,93 +316,94 @@ export function WallManagerPanel({
         <Alert severity="info">Connect to Supabase first.</Alert>
       ) : (
         <>
-          {(languageField || publicField) && (
-            <Box
-              sx={{
-                display: "flex",
-                flexDirection: { xs: "column", sm: "row" },
-                gap: 1.5,
-                mb: 1.5,
-              }}
+          {publicField && (
+            <Tabs
+              value={publicFilter}
+              onChange={(_event, value: "public" | "private" | "all") => setPublicFilter(value)}
+              aria-label="Wall visibility"
+              sx={{ mb: 1.5, borderBottom: 1, borderColor: "divider" }}
             >
-              {languageField && (
-                <TextField
-                  select
-                  size="small"
-                  label="Language"
-                  value={languageFilter}
-                  onChange={(event) => setLanguageFilter(event.target.value)}
-                  sx={{ minWidth: 180 }}
-                  disabled={distinctLanguages.length === 0}
-                >
-                  <MenuItem value="">All languages</MenuItem>
-                  {distinctLanguages.map((language) => (
-                    <MenuItem key={language} value={language}>
-                      {language.toUpperCase()}
-                    </MenuItem>
-                  ))}
-                </TextField>
-              )}
-              {publicField && (
-                <TextField
-                  select
-                  size="small"
-                  label="Visibility"
-                  value={publicFilter}
-                  onChange={(event) =>
-                    setPublicFilter(
-                      event.target.value as "public" | "private" | "all",
-                    )
-                  }
-                  helperText={`based on \`${publicField}\``}
-                  sx={{ minWidth: 180 }}
-                >
-                  <MenuItem value="public">Public only</MenuItem>
-                  <MenuItem value="private">Private only</MenuItem>
-                  <MenuItem value="all">All</MenuItem>
-                </TextField>
-              )}
-              <Box sx={{ flex: 1 }} />
-              <Box sx={{ alignSelf: "center" }}>
-                <Typography variant="caption" color="text.secondary">
-                  {filteredRows.length}/{wall.rows.length} wall(s)
-                </Typography>
-              </Box>
-            </Box>
+              <Tab value="public" label={`Public (${tabCounts.public})`} />
+              <Tab value="private" label={`Private (${tabCounts.private})`} />
+              <Tab value="all" label={`All (${tabCounts.all})`} />
+            </Tabs>
           )}
 
           <Box
             sx={{
               display: "flex",
               flexDirection: { xs: "column", sm: "row" },
+              alignItems: { sm: "center" },
               gap: 1.5,
               mb: 2,
             }}
           >
-            <Select
-              size="small"
-              displayEmpty
-              value={wall.selectedId}
-              onChange={(event) => wall.select(String(event.target.value))}
-              fullWidth
-            >
-              <MenuItem value="">
-                {wall.loading ? "Loading walls…" : "Select a wall…"}
-              </MenuItem>
-              {wallOptions.map((option) => (
-                <MenuItem key={option.value} value={option.value}>
-                  {option.label}
-                </MenuItem>
-              ))}
-            </Select>
+            {languageField && (
+              <TextField
+                select
+                size="small"
+                label="Language"
+                value={languageFilter}
+                onChange={(event) => setLanguageFilter(event.target.value)}
+                sx={{ minWidth: 180 }}
+                disabled={distinctLanguages.length === 0}
+              >
+                <MenuItem value="">All languages</MenuItem>
+                {distinctLanguages.map((language) => (
+                  <MenuItem key={language} value={language}>
+                    {language.toUpperCase()}
+                  </MenuItem>
+                ))}
+              </TextField>
+            )}
+            <Typography variant="caption" color="text.secondary">
+              {filteredRows.length}/{wall.rows.length} wall(s)
+            </Typography>
+            <Box sx={{ flex: 1 }} />
             <Button variant="outlined" onClick={() => wall.load()} disabled={wall.loading}>
               {wall.loading ? "Refreshing…" : "Refresh"}
             </Button>
           </Box>
 
+          {wall.loading && wall.rows.length === 0 ? (
+            <Alert severity="info" sx={{ mb: 2 }}>Loading walls…</Alert>
+          ) : cards.length === 0 ? (
+            <Alert severity="info" sx={{ mb: 2 }}>No wall in this tab.</Alert>
+          ) : (
+            <Box
+              sx={{
+                display: "grid",
+                gridTemplateColumns: "repeat(auto-fill, minmax(220px, 1fr))",
+                gap: 2,
+                mb: 2,
+              }}
+            >
+              {cards.map((card) => (
+                <WallCard
+                  key={card.value || card.title}
+                  wall={card}
+                  isSelected={card.value === wall.selectedId}
+                  // Clicking the selected card again clears the selection.
+                  onSelect={() => wall.select(card.value === wall.selectedId ? "" : card.value)}
+                />
+              ))}
+            </Box>
+          )}
+
+          {pageCount > 1 && (
+            <Box sx={{ display: "flex", justifyContent: "center", mb: 2 }}>
+              <Pagination
+                count={pageCount}
+                page={safePage}
+                onChange={(_event, value) => setPage(value)}
+                color="primary"
+              />
+            </Box>
+          )}
+
           {!hasSelection ? (
             <Alert severity="info">
-              Select a wall above to edit its content and preview its artwork.
+              Click a wall card above to edit its content and preview its artwork.
             </Alert>
           ) : (
           <>
