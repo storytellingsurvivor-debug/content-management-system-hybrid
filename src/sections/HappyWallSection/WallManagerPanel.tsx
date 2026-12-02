@@ -39,6 +39,7 @@ import { useWallMessageCounts } from "./useWallMessageCounts";
 import { WallCard, type WallCardData } from "./WallCard";
 
 const WALLS_PER_PAGE = 25;
+const NO_RECAP = "__none__";
 
 type SortKey = "newest" | "oldest" | "most_messages" | "fewest_messages" | "next_event";
 const SORT_OPTIONS: { value: SortKey; label: string }[] = [
@@ -216,17 +217,24 @@ export function WallManagerPanel({
   const [messagesFilter, setMessagesFilter] = useState<"any" | "with" | "without">("any");
   const [eventFilter, setEventFilter] = useState<"any" | "upcoming" | "past" | "none">("any");
   const [choreoFilter, setChoreoFilter] = useState<"any" | "with" | "without">("any");
+  const [activeFilter, setActiveFilter] = useState<"any" | "active" | "inactive">("any");
+  // "" = any, NO_RECAP = no recap status set, otherwise an exact status value.
+  const [recapFilter, setRecapFilter] = useState("");
   const filtersActive =
     sortBy !== "newest" ||
     messagesFilter !== "any" ||
     eventFilter !== "any" ||
     choreoFilter !== "any" ||
+    activeFilter !== "any" ||
+    recapFilter !== "" ||
     languageFilter !== "";
   const resetFilters = () => {
     setSortBy("newest");
     setMessagesFilter("any");
     setEventFilter("any");
     setChoreoFilter("any");
+    setActiveFilter("any");
+    setRecapFilter("");
     setLanguageFilter("");
   };
 
@@ -248,8 +256,17 @@ export function WallManagerPanel({
       uploaded: wall.columns.find((c) => /upload/i.test(c.name) && /(image|img|photo)/i.test(c.name))?.name ?? null,
       eventDay: EVENT_DAY_FIELDS.find((n) => names.has(n)) ?? null,
       choreography: wall.columns.find((c) => /choreograph/i.test(c.name))?.name ?? null,
+      // Skipped when the same column already drives the Public / Private tabs.
+      active: names.has("is_active") && publicField !== "is_active" ? "is_active" : null,
+      recap: names.has("recap_status") ? "recap_status" : null,
     };
-  }, [wall.columns, background]);
+  }, [wall.columns, background, publicField]);
+
+  const distinctRecapStatuses = useMemo(() => {
+    const field = cardFields.recap;
+    if (!field) return [];
+    return Array.from(new Set(wall.rows.map((row) => str(row[field])).filter(Boolean))).sort();
+  }, [wall.rows, cardFields.recap]);
 
   // Message count for every wall (not only the visible page) so we can sort/filter on it.
   // Recounted whenever the wall list is reloaded (Refresh).
@@ -279,6 +296,14 @@ export function WallManagerPanel({
       if (eventFilter === "none" && t !== null) return false;
       if (eventFilter === "upcoming" && (t === null || t < today.getTime())) return false;
       if (eventFilter === "past" && (t === null || t >= today.getTime())) return false;
+    }
+    if (activeFilter !== "any" && cardFields.active) {
+      const active = row[cardFields.active] === true;
+      if (activeFilter === "active" ? !active : active) return false;
+    }
+    if (recapFilter && cardFields.recap) {
+      const status = str(row[cardFields.recap]);
+      if (recapFilter === NO_RECAP ? status !== "" : status !== recapFilter) return false;
     }
     if (choreoFilter !== "any" && cardFields.choreography) {
       const has = hasChoreography(row[cardFields.choreography]);
@@ -348,7 +373,7 @@ export function WallManagerPanel({
   const [page, setPage] = useState(1);
   useEffect(
     () => setPage(1),
-    [languageFilter, publicFilter, sortBy, messagesFilter, eventFilter, choreoFilter],
+    [languageFilter, publicFilter, sortBy, messagesFilter, eventFilter, choreoFilter, activeFilter, recapFilter],
   );
   const pageCount = Math.max(1, Math.ceil(filteredRows.length / WALLS_PER_PAGE));
   const safePage = Math.min(page, pageCount);
@@ -367,6 +392,8 @@ export function WallManagerPanel({
       isPublic: publicField ? row[publicField] === true : null,
       messageCount: countFor(row),
       hasChoreography: cardFields.choreography ? hasChoreography(row[cardFields.choreography]) : null,
+      isActive: cardFields.active ? row[cardFields.active] === true : null,
+      recapStatus: cardFields.recap ? str(row[cardFields.recap]) : "",
     };
   });
 
@@ -492,6 +519,36 @@ export function WallManagerPanel({
                 <MenuItem value="any">Any</MenuItem>
                 <MenuItem value="with">With choreography</MenuItem>
                 <MenuItem value="without">Without</MenuItem>
+              </TextField>
+            )}
+            {cardFields.active && (
+              <TextField
+                select
+                size="small"
+                label="Active"
+                value={activeFilter}
+                onChange={(event) => setActiveFilter(event.target.value as typeof activeFilter)}
+              >
+                <MenuItem value="any">Any</MenuItem>
+                <MenuItem value="active">Active</MenuItem>
+                <MenuItem value="inactive">Not active</MenuItem>
+              </TextField>
+            )}
+            {cardFields.recap && (
+              <TextField
+                select
+                size="small"
+                label="Recap status"
+                value={recapFilter}
+                onChange={(event) => setRecapFilter(event.target.value)}
+              >
+                <MenuItem value="">Any</MenuItem>
+                {distinctRecapStatuses.map((status) => (
+                  <MenuItem key={status} value={status}>
+                    {status}
+                  </MenuItem>
+                ))}
+                <MenuItem value={NO_RECAP}>Not set</MenuItem>
               </TextField>
             )}
             {languageField && (

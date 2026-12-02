@@ -20,6 +20,8 @@ export interface WallCardData {
   isPublic: boolean | null; // null when the table has no visibility column
   messageCount: number | null; // null while loading or when unknown
   hasChoreography: boolean | null; // null when the table has no choreography column
+  isActive: boolean | null; // null when there is no separate active column
+  recapStatus: string; // "" when not set or no column
 }
 
 interface WallCardProps {
@@ -135,6 +137,20 @@ export function WallCard({ wall, isSelected, onSelect }: WallCardProps) {
                 loading="lazy"
                 style={{ width: "100%", height: "100%", objectFit: "cover", display: "block" }}
               />
+            </Box>
+          )}
+          {(wall.isActive === false || wall.recapStatus) && (
+            <Box sx={{ position: "absolute", left: 8, bottom: 8, display: "flex", gap: 0.5 }}>
+              {wall.isActive === false && (
+                <Chip label="Not active" size="small" color="warning" sx={{ height: 20, fontSize: 11 }} />
+              )}
+              {wall.recapStatus && (
+                <Chip
+                  label={`Recap: ${wall.recapStatus}`}
+                  size="small"
+                  sx={{ height: 20, fontSize: 11, bgcolor: "rgba(0,0,0,0.55)", color: "common.white" }}
+                />
+              )}
             </Box>
           )}
           {wall.isPublic !== null && (
