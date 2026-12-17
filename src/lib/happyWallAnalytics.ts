@@ -17,7 +17,10 @@ import type { DayBucket, DistributionSlice } from "./blogAnalytics";
 // discovered at runtime (they differ between schema variants), so the caller
 // passes their resolved names in.
 
-export const DEFAULT_WALL_GOAL = 500;
+export const DEFAULT_WALL_GOAL = 150;
+
+// Default deadline for the goal (YYYY-MM-DD): 1 February 2027.
+export const DEFAULT_WALL_TARGET_DATE = "2027-02-01";
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 

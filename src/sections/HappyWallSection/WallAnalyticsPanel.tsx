@@ -24,6 +24,7 @@ import {
 import {
   computeWallAnalytics,
   DEFAULT_WALL_GOAL,
+  DEFAULT_WALL_TARGET_DATE,
   type FocusInsight,
   type WallAnalytics,
 } from "@/lib/happyWallAnalytics";
@@ -129,7 +130,7 @@ export function WallAnalyticsPanel({
   const [loading, setLoading] = useState(false);
   const [unavailable, setUnavailable] = useState<string | null>(null);
   const [goalInput, setGoalInput] = useState(String(DEFAULT_WALL_GOAL));
-  const [targetDate, setTargetDate] = useState("");
+  const [targetDate, setTargetDate] = useState(DEFAULT_WALL_TARGET_DATE);
 
   const load = useCallback(async () => {
     if (!client) return;
