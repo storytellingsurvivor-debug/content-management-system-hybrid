@@ -84,6 +84,10 @@ const BRAND_SITE_URLS: Partial<Record<BrandKey, string>> = {
   happy: "https://www.happy-milo.com",
 };
 
+export function brandSiteUrl(brand: BrandKey): string | undefined {
+  return BRAND_SITE_URLS[brand];
+}
+
 export type SiteLanguage = "en" | "fr";
 
 // Maps the article's `language` value to the site's URL segment. Rows hold a
