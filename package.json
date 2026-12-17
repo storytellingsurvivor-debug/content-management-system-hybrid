@@ -11,10 +11,12 @@
   "dependencies": {
     "@emotion/react": "^11.14.0",
     "@emotion/styled": "^11.14.1",
+    "@google-analytics/data": "^7.4.1",
     "@mui/icons-material": "^9.0.0",
     "@mui/material": "^9.0.0",
     "@supabase/supabase-js": "^2.103.0",
     "@uiw/react-textarea-code-editor": "^3.1.1",
+    "google-gax": "^6.18.1",
     "next": "16.2.3",
     "prettier": "^3.9.7",
     "react": "19.2.4",

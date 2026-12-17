@@ -32,6 +32,10 @@ yarn-error.log*
 
 # env files (can opt-in for committing if needed)
 .env*
+!.env.example
+# Service account keys downloaded from Google Cloud
+*service-account*.json
+gen-lang-client-*.json
 
 # vercel
 .vercel

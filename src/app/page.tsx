@@ -1,7 +1,16 @@
 "use client";
 
 import { useEffect, useMemo, useRef, useState } from "react";
-import { Alert, Box, Chip, Container, Tab, Tabs, Typography } from "@mui/material";
+import {
+  Alert,
+  Box,
+  Chip,
+  Container,
+  Tab,
+  Tabs,
+  Typography,
+  type TabsActions,
+} from "@mui/material";
 import { createClient, type SupabaseClient } from "@supabase/supabase-js";
 import { ArticlesSection } from "@/sections/ArticlesSection/ArticlesSection";
 import { VisitsSection } from "@/sections/VisitsSection/VisitsSection";
@@ -16,6 +25,9 @@ import { PerformanceSection } from "@/sections/PerformanceSection/PerformanceSec
 import { TemplateEditorSection } from "@/sections/TemplateEditorSection/TemplateEditorSection";
 import { TemplatesSection } from "@/sections/TemplatesSection/TemplatesSection";
 import { TicketsSection } from "@/sections/TicketsSection/TicketsSection";
+import { WebAnalyticsSection } from "@/sections/WebAnalyticsSection/WebAnalyticsSection";
+import { clearAnalyticsUrl } from "@/sections/WebAnalyticsSection/useAnalyticsUrlState";
+import InsightsRoundedIcon from "@mui/icons-material/InsightsRounded";
 import { useSectionLayout } from "@/lib/sectionLayout";
 import {
   DEFAULT_BLOG_COLUMNS,
@@ -25,6 +37,7 @@ import {
 } from "@/lib/blogFormSchema";
 import {
   BRAND_PRESETS,
+  brandSiteUrl,
   detectWorkspaceFeatures,
   type WorkspaceFeatures,
 } from "@/lib/brands";
@@ -55,7 +68,31 @@ type WorkspaceTab =
   | "happyChat"
   | "happyWall"
   | "tickets"
-  | "visits";
+  | "visits"
+  | "analytics";
+
+// Only the Web Analytics tab is restored from the URL (?tab=analytics), so a
+// refresh lands back on the dashboard once reconnected. Before connecting
+// every tab but Blog is hidden, so this cannot change the server render.
+function initialTab(): WorkspaceTab {
+  if (typeof window === "undefined") return "blog";
+  return new URLSearchParams(window.location.search).get("tab") === "analytics"
+    ? "analytics"
+    : "blog";
+}
+
+function syncTabInUrl(tab: WorkspaceTab) {
+  const url = new URL(window.location.href);
+  if (tab === "analytics") {
+    url.searchParams.set("tab", "analytics");
+    window.history.replaceState(window.history.state, "", url);
+    return;
+  }
+  if (url.searchParams.get("tab") !== "analytics") return;
+  url.searchParams.delete("tab");
+  window.history.replaceState(window.history.state, "", url);
+  clearAnalyticsUrl();
+}
 
 const TEMPLATE_DEFAULTS: Record<string, unknown> = {
   brand: "happy",
@@ -209,7 +246,7 @@ export default function Home() {
   const [feedbackMessage, setFeedbackMessage] = useState<string | null>(null);
   const [connectionMeta, setConnectionMeta] = useState<string>("idle");
 
-  const [activeTab, setActiveTab] = useState<WorkspaceTab>("blog");
+  const [activeTab, setActiveTab] = useState<WorkspaceTab>(initialTab);
   // Order and show/hide of sections 3+ on the blog tab, remembered per browser.
   const { order: sectionOrder, sectionFor } = useSectionLayout();
   const [templateColumns, setTemplateColumns] = useState<
@@ -247,9 +284,12 @@ export default function Home() {
     // visible everywhere.
     tickets: true,
     visits: true,
+    // The GA4 property is Happy Milo's; the API checks the key server-side.
+    analytics: isConnected && connectionValues.brand === "happy",
   };
   const safeTab: WorkspaceTab = tabAvailable[activeTab] ? activeTab : "blog";
   const hasAutoConnectedRef = useRef(false);
+  const tabsActionsRef = useRef<TabsActions>(null);
   const prefillRef = useRef<Record<string, unknown> | null>(null);
   const handleConnectRef = useRef<
     (nextValues?: Partial<ConnectionFormValues>) => Promise<void>
@@ -837,6 +877,12 @@ export default function Home() {
     connectionValues.supabaseAnonKey,
   ]);
 
+  // Tabs appear after connecting; re-measure so the underline sits under the
+  // selected tab instead of where it was before they rendered.
+  useEffect(() => {
+    tabsActionsRef.current?.updateIndicator();
+  }, [isConnected, features, connectionValues.brand, safeTab]);
+
   // Decode ?prefill=<base64url-JSON> on mount and store for later application
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
@@ -942,7 +988,11 @@ export default function Home() {
       <Box sx={{ borderBottom: 1, borderColor: "divider", mb: 2 }}>
         <Tabs
           value={safeTab}
-          onChange={(_event, value: WorkspaceTab) => setActiveTab(value)}
+          action={tabsActionsRef}
+          onChange={(_event, value: WorkspaceTab) => {
+            setActiveTab(value);
+            syncTabInUrl(value);
+          }}
           aria-label="Workspace tabs"
         >
           <Tab label="Blog articles" value="blog" />
@@ -961,6 +1011,14 @@ export default function Home() {
               right, so both sit at the flex end of the tab bar. */}
           <Tab label="Tickets" value="tickets" sx={{ ml: "auto" }} />
           <Tab label="Visits" value="visits" />
+          {connectionValues.brand === "happy" && isConnected && (
+            <Tab
+              icon={<InsightsRoundedIcon fontSize="small" />}
+              iconPosition="start"
+              label="Web Analytics"
+              value="analytics"
+            />
+          )}
         </Tabs>
       </Box>
 
@@ -1108,8 +1166,16 @@ export default function Home() {
         <VisitsSection isConnected={isConnected} client={supabaseClient} />
       )}
 
-      {/* The blog tab places Bucket among its arrangeable sections above. */}
-      {safeTab !== "blog" && (
+      {safeTab === "analytics" && (
+        <WebAnalyticsSection
+          accessKey={connectionValues.supabaseAnonKey}
+          siteUrl={brandSiteUrl(connectionValues.brand)}
+        />
+      )}
+
+      {/* The blog tab places Bucket among its arrangeable sections above;
+          the analytics dashboard stays focused on traffic. */}
+      {safeTab !== "blog" && safeTab !== "analytics" && (
         <BucketSection
           isConnected={isConnected}
           client={supabaseClient}
