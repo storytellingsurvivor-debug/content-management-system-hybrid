@@ -1,13 +1,53 @@
 // Happy Wall campaign ads: the rotating promo messages shown on the wall.
 //
-// Rows live in `happy_wall_campaign_ads` on Happy-Milo, and in
-// `hope_wall_campaign_ads` on older DBs (the constraint names still say
-// hope_wall). The admin can manage both tables from the same panel.
+// Tables follow the wall table's name: on Happy-Milo that is
+//   happy_wall_campaign_ads           -> the ads themselves
+//   happy_wall_campaign_ads_settings  -> one row per (ad, wall): on/off per wall
+// (constraint names still say hope_wall from the old naming).
 
-export const CAMPAIGN_AD_TABLES = [
-  "happy_wall_campaign_ads",
-  "hope_wall_campaign_ads",
-] as const;
+export interface CampaignAdTables {
+  ads: string;
+  settings: string;
+  // FK column in the settings table pointing at the wall (happy_wall_id).
+  wallColumn: string;
+}
+
+export function campaignAdTablesFor(wallTable: string): CampaignAdTables {
+  return {
+    ads: `${wallTable}_campaign_ads`,
+    settings: `${wallTable}_campaign_ads_settings`,
+    wallColumn: `${wallTable}_id`,
+  };
+}
+
+// A per-wall setting row. text_color / bg_color exist in the table but a CHECK
+// constraint forces them to NULL, so the admin never writes them.
+export interface CampaignAdSettingRow {
+  id: number;
+  campaign_id: number;
+  wall_id: number;
+  is_enabled: boolean;
+}
+
+// "none" = no settings row for that (ad, wall) pair.
+export type CampaignAdWallState = "none" | "enabled" | "disabled";
+
+export const WALL_STATE_LABELS: Record<CampaignAdWallState, string> = {
+  none: "No setting",
+  enabled: "Enabled",
+  disabled: "Disabled",
+};
+
+export function settingState(
+  row: CampaignAdSettingRow | undefined,
+): CampaignAdWallState {
+  if (!row) return "none";
+  return row.is_enabled ? "enabled" : "disabled";
+}
+
+export function settingKey(campaignId: number, wallId: number): string {
+  return `${campaignId}:${wallId}`;
+}
 
 export const CAMPAIGN_AD_LOCALES = ["en", "fr"] as const;
 export type CampaignAdLocale = (typeof CAMPAIGN_AD_LOCALES)[number];

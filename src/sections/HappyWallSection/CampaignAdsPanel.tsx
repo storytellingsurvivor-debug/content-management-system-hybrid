@@ -39,13 +39,21 @@ import type { EnvironmentLabel } from "@/types/connection";
 import {
   CAMPAIGN_AD_LOCALES,
   CAMPAIGN_AD_REL_POLICIES,
-  CAMPAIGN_AD_TABLES,
+  campaignAdTablesFor,
   draftToPayload,
   emptyDraft,
   rowToDraft,
   type CampaignAdDraft,
   type CampaignAdRow,
+  type CampaignAdSettingRow,
+  type CampaignAdWallState,
 } from "@/lib/campaignAdSchema";
+import {
+  CampaignAdSettingsPanel,
+  type SettingPair,
+  type SettingsMode,
+  type WallOption,
+} from "./CampaignAdSettingsPanel";
 
 interface CampaignAdsPanelProps {
   isConnected: boolean;
@@ -70,12 +78,17 @@ function readableError(error: unknown, fallback: string): string {
   return fallback;
 }
 
-function defaultTableFor(wallTable: string): string {
-  const guess = `${wallTable}_campaign_ads`;
-  return (CAMPAIGN_AD_TABLES as readonly string[]).includes(guess)
-    ? guess
-    : CAMPAIGN_AD_TABLES[0];
-}
+type RawSettingRow = Record<string, unknown> & {
+  id: number;
+  campaign_id: number;
+  is_enabled: boolean;
+};
+
+type RawWallRow = {
+  id: number;
+  slug?: string | null;
+  title_or_description?: string | null;
+};
 
 // Small pill showing the ad with its own colors.
 function AdPreview({
@@ -129,8 +142,14 @@ export function CampaignAdsPanel({
   onFeedback,
   wallTable,
 }: CampaignAdsPanelProps) {
-  const [adsTable, setAdsTable] = useState(() => defaultTableFor(wallTable));
+  const tables = useMemo(() => campaignAdTablesFor(wallTable), [wallTable]);
+  const adsTable = tables.ads;
   const [rows, setRows] = useState<CampaignAdRow[]>([]);
+  const [settings, setSettings] = useState<CampaignAdSettingRow[]>([]);
+  const [settingsUnavailable, setSettingsUnavailable] = useState<string | null>(null);
+  const [walls, setWalls] = useState<WallOption[]>([]);
+  const [settingsMode, setSettingsMode] = useState<SettingsMode>("byAd");
+  const [settingsAdId, setSettingsAdId] = useState("");
   const [loading, setLoading] = useState(false);
   const [unavailable, setUnavailable] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -144,27 +163,67 @@ export function CampaignAdsPanel({
   const [draft, setDraft] = useState<CampaignAdDraft>(emptyDraft());
   const [formErrors, setFormErrors] = useState<string[]>([]);
 
-  useEffect(() => {
-    setAdsTable(defaultTableFor(wallTable));
-  }, [wallTable]);
-
   const load = useCallback(async () => {
     if (!client) return;
     setLoading(true);
     setUnavailable(null);
-    const { data, error: loadError } = await client
-      .from(adsTable)
-      .select("*")
-      .order("position", { ascending: true })
-      .order("id", { ascending: true });
+    setSettingsUnavailable(null);
+    const [adsResult, settingsResult, wallsResult] = await Promise.all([
+      client
+        .from(tables.ads)
+        .select("*")
+        .order("position", { ascending: true })
+        .order("id", { ascending: true }),
+      client
+        .from(tables.settings)
+        .select(`id, campaign_id, ${tables.wallColumn}, is_enabled`)
+        .limit(10000),
+      client
+        .from(wallTable)
+        .select("id, slug, title_or_description")
+        .order("id", { ascending: false })
+        .limit(2000),
+    ]);
     setLoading(false);
-    if (loadError) {
-      setUnavailable(readableError(loadError, `Failed to load ${adsTable}.`));
+
+    if (adsResult.error) {
+      setUnavailable(readableError(adsResult.error, `Failed to load ${tables.ads}.`));
       setRows([]);
-      return;
+    } else {
+      setRows((adsResult.data ?? []) as CampaignAdRow[]);
     }
-    setRows((data ?? []) as CampaignAdRow[]);
-  }, [client, adsTable]);
+
+    if (settingsResult.error) {
+      setSettingsUnavailable(
+        readableError(settingsResult.error, `Failed to load ${tables.settings}.`),
+      );
+      setSettings([]);
+    } else {
+      setSettings(
+        ((settingsResult.data ?? []) as unknown as RawSettingRow[]).map((r) => ({
+          id: r.id,
+          campaign_id: Number(r.campaign_id),
+          wall_id: Number(r[tables.wallColumn]),
+          is_enabled: r.is_enabled,
+        })),
+      );
+    }
+
+    if (wallsResult.error) {
+      setSettingsUnavailable(
+        readableError(wallsResult.error, `Failed to load ${wallTable}.`),
+      );
+      setWalls([]);
+    } else {
+      setWalls(
+        ((wallsResult.data ?? []) as RawWallRow[]).map((w) => {
+          const title = String(w.title_or_description ?? "").trim();
+          const slug = String(w.slug ?? "").trim();
+          return { id: w.id, label: `${title || slug || "Untitled wall"} (#${w.id})` };
+        }),
+      );
+    }
+  }, [client, tables, wallTable]);
 
   useEffect(() => {
     if (!isConnected || !client) return;
@@ -184,10 +243,22 @@ export function CampaignAdsPanel({
 
   const activeCount = rows.filter((row) => row.is_active).length;
 
-  const confirmProd = (action: string): boolean => {
+  // Per (ad, wall) counts for the "Walls" column.
+  const settingCounts = useMemo(() => {
+    const map = new Map<number, { on: number; off: number }>();
+    for (const s of settings) {
+      const c = map.get(s.campaign_id) ?? { on: 0, off: 0 };
+      if (s.is_enabled) c.on += 1;
+      else c.off += 1;
+      map.set(s.campaign_id, c);
+    }
+    return map;
+  }, [settings]);
+
+  const confirmProd = (action: string, table = adsTable): boolean => {
     if (environment !== "PROD") return true;
     const answer = window.prompt(
-      `PROD action: type PROD to confirm ${action} on ${adsTable}.`,
+      `PROD action: type PROD to confirm ${action} on ${table}.`,
     );
     return answer === "PROD";
   };
@@ -197,11 +268,12 @@ export function CampaignAdsPanel({
     action: string,
     work: () => Promise<void>,
     successMessage: string,
+    table = adsTable,
   ): Promise<boolean> => {
     if (!client) return false;
     setError(null);
     onFeedback(null);
-    if (!confirmProd(action)) {
+    if (!confirmProd(action, table)) {
       onFeedback("Action cancelled: PROD confirmation not accepted.");
       return false;
     }
@@ -294,7 +366,11 @@ export function CampaignAdsPanel({
     );
 
   const remove = (row: CampaignAdRow) => {
-    if (!window.confirm(`Delete campaign ad #${row.id}? "${row.message}"`)) return;
+    const linked = settingCounts.get(row.id);
+    const linkedCount = linked ? linked.on + linked.off : 0;
+    const cascadeNote =
+      linkedCount > 0 ? `\n\nIts ${linkedCount} per-wall setting(s) will be deleted too.` : "";
+    if (!window.confirm(`Delete campaign ad #${row.id}? "${row.message}"${cascadeNote}`)) return;
     void run(
       "DELETE",
       async () => {
@@ -337,6 +413,57 @@ export function CampaignAdsPanel({
     );
   };
 
+  // Insert/update/delete settings rows so each pair ends up in `state`.
+  const writeSettings = (pairs: SettingPair[], state: CampaignAdWallState) => {
+    if (pairs.length === 0) return;
+    const existing = new Map(
+      settings.map((s) => [`${s.campaign_id}:${s.wall_id}`, s] as const),
+    );
+    const label =
+      pairs.length === 1 ? "1 per-wall setting" : `${pairs.length} per-wall settings`;
+    void run(
+      state === "none" ? "DELETE" : "UPSERT",
+      async () => {
+        if (state === "none") {
+          const ids = pairs
+            .map((p) => existing.get(`${p.campaignId}:${p.wallId}`)?.id)
+            .filter((id): id is number => typeof id === "number");
+          if (ids.length === 0) return;
+          const { data, error: deleteError } = await client!
+            .from(tables.settings)
+            .delete()
+            .in("id", ids)
+            .select("id");
+          if (deleteError) throw deleteError;
+          if (!data || data.length === 0) throw new Error(RLS_HINT("Delete", tables.settings));
+          return;
+        }
+        // text_color / bg_color are left out: a CHECK forces them to NULL.
+        const payload = pairs.map((p) => ({
+          campaign_id: p.campaignId,
+          [tables.wallColumn]: p.wallId,
+          is_enabled: state === "enabled",
+        }));
+        const { data, error: upsertError } = await client!
+          .from(tables.settings)
+          .upsert(payload, { onConflict: `campaign_id,${tables.wallColumn}` })
+          .select("id");
+        if (upsertError) throw upsertError;
+        if (!data || data.length === 0) throw new Error(RLS_HINT("Insert/update", tables.settings));
+      },
+      `${label} ${state === "none" ? "cleared" : `set to ${state}`}.`,
+      tables.settings,
+    );
+  };
+
+  const openWallSettings = (row: CampaignAdRow) => {
+    setSettingsMode("byAd");
+    setSettingsAdId(String(row.id));
+    document
+      .getElementById("campaign-ad-settings")
+      ?.scrollIntoView({ behavior: "smooth", block: "start" });
+  };
+
   const setField = <K extends keyof CampaignAdDraft>(
     key: K,
     value: CampaignAdDraft[K],
@@ -359,25 +486,12 @@ export function CampaignAdsPanel({
         <Box>
           <Typography variant="h6">Happy Wall — Campaign ads</Typography>
           <Typography variant="body2" color="text.secondary">
-            The rotating promo messages shown on the walls. Create, edit,
-            reorder, switch on/off or delete them here.
+            The rotating promo messages shown on the walls (<code>{adsTable}</code>).
+            Create, edit, reorder, switch on/off or delete them, then choose
+            which walls show them below.
           </Typography>
         </Box>
         <Box sx={{ display: "flex", gap: 1, alignItems: "center", flexWrap: "wrap" }}>
-          <TextField
-            select
-            size="small"
-            label="Table"
-            value={adsTable}
-            onChange={(e) => setAdsTable(e.target.value)}
-            sx={{ minWidth: 240 }}
-          >
-            {CAMPAIGN_AD_TABLES.map((name) => (
-              <MenuItem key={name} value={name}>
-                {name}
-              </MenuItem>
-            ))}
-          </TextField>
           <IconButton onClick={load} disabled={!isConnected || loading} aria-label="Refresh">
             <RefreshRounded />
           </IconButton>
@@ -450,13 +564,14 @@ export function CampaignAdsPanel({
                   <TableCell>Locale</TableCell>
                   <TableCell>Duration</TableCell>
                   <TableCell>Link</TableCell>
+                  <TableCell>Walls</TableCell>
                   <TableCell align="right">Actions</TableCell>
                 </TableRow>
               </TableHead>
               <TableBody>
                 {visibleRows.length === 0 ? (
                   <TableRow>
-                    <TableCell colSpan={7}>
+                    <TableCell colSpan={8}>
                       <Typography variant="body2" color="text.secondary">
                         {loading ? "Loading…" : "No campaign ads yet — click “New ad”."}
                       </Typography>
@@ -540,6 +655,20 @@ export function CampaignAdsPanel({
                             </Typography>
                           )}
                         </TableCell>
+                        <TableCell sx={{ whiteSpace: "nowrap" }}>
+                          <Tooltip title="Per-wall settings">
+                            <Chip
+                              size="small"
+                              variant="outlined"
+                              clickable
+                              onClick={() => openWallSettings(row)}
+                              label={(() => {
+                                const c = settingCounts.get(row.id);
+                                return c ? `${c.on} on · ${c.off} off` : "None";
+                              })()}
+                            />
+                          </Tooltip>
+                        </TableCell>
                         <TableCell align="right" sx={{ whiteSpace: "nowrap" }}>
                           <IconButton size="small" onClick={() => openEdit(row)} disabled={busy} aria-label="Edit">
                             <EditRounded fontSize="small" />
@@ -558,6 +687,22 @@ export function CampaignAdsPanel({
               </TableBody>
             </Table>
           </TableContainer>
+
+          <Box id="campaign-ad-settings">
+            <CampaignAdSettingsPanel
+              settingsTable={tables.settings}
+              ads={rows}
+              walls={walls}
+              settings={settings}
+              unavailable={settingsUnavailable}
+              busy={busy}
+              mode={settingsMode}
+              onModeChange={setSettingsMode}
+              selectedAdId={settingsAdId}
+              onSelectAd={setSettingsAdId}
+              onWrite={writeSettings}
+            />
+          </Box>
         </>
       )}
 
