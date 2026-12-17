@@ -20,13 +20,16 @@ export function campaignAdTablesFor(wallTable: string): CampaignAdTables {
   };
 }
 
-// A per-wall setting row. text_color / bg_color exist in the table but a CHECK
-// constraint forces them to NULL, so the admin never writes them.
+// A per-wall setting row. text_color / bg_color override the ad's colors on
+// that wall only. NOTE: the original schema has CHECK (... IS NULL) on both;
+// run docs/sql/campaign-ads-settings-colors.sql to allow real colors.
 export interface CampaignAdSettingRow {
   id: number;
   campaign_id: number;
   wall_id: number;
   is_enabled: boolean;
+  text_color: string | null;
+  bg_color: string | null;
 }
 
 // "none" = no settings row for that (ad, wall) pair.
@@ -128,7 +131,11 @@ export function rowToDraft(row: CampaignAdRow): CampaignAdDraft {
 }
 
 const COLOR_RE =
-  /^(#[0-9a-f]{3,8}|(rgb|rgba|hsl|hsla)\([^)]*\)|[a-z]+|var\(--[\w-]+\))$/i;
+  /^(#[0-9a-f]{3,8}|(rgb|rgba|hsl|hsla)\([^)]*\)|[a-z]+)$/i;
+
+export function isValidCssColor(value: string): boolean {
+  return COLOR_RE.test(value.trim());
+}
 
 function blankToNull(value: string): string | null {
   const trimmed = value.trim();

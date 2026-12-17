@@ -1,5 +1,6 @@
 "use client";
 
+import type { ReactNode } from "react";
 import { Box, Chip, Typography } from "@mui/material";
 import SmartphoneRounded from "@mui/icons-material/SmartphoneRounded";
 import DesktopWindowsRounded from "@mui/icons-material/DesktopWindowsRounded";
@@ -13,17 +14,29 @@ function isHttpUrl(value: string): boolean {
   }
 }
 
-interface DeviceFrameProps {
+export interface DeviceFrameProps {
   variant: "mobile" | "desktop";
   imageUrl: string;
   title: string;
   fieldName: string | null;
+  // Frame width in px (defaults: 150 mobile, 320 desktop).
+  width?: number;
+  // Extra layer drawn on top of the artwork (e.g. a campaign banner).
+  children?: ReactNode;
 }
 
 // A single device frame with the wall background cover-fitted inside it and the
 // wall title overlaid, mirroring how the live wall renders the artwork.
-function DeviceFrame({ variant, imageUrl, title, fieldName }: DeviceFrameProps) {
+export function DeviceFrame({
+  variant,
+  imageUrl,
+  title,
+  fieldName,
+  width,
+  children,
+}: DeviceFrameProps) {
   const isMobile = variant === "mobile";
+  const frameWidth = width ?? (isMobile ? 150 : 320);
   const valid = isHttpUrl(imageUrl);
   return (
     <Box sx={{ textAlign: "center" }}>
@@ -51,7 +64,7 @@ function DeviceFrame({ variant, imageUrl, title, fieldName }: DeviceFrameProps) 
         sx={{
           position: "relative",
           mx: "auto",
-          width: isMobile ? 150 : 320,
+          width: frameWidth,
           aspectRatio: isMobile ? "9 / 19.5" : "16 / 9",
           borderRadius: isMobile ? 3 : 1.5,
           overflow: "hidden",
@@ -121,6 +134,7 @@ function DeviceFrame({ variant, imageUrl, title, fieldName }: DeviceFrameProps) 
             {title}
           </Typography>
         )}
+        {children}
       </Box>
 
       {fieldName && (
@@ -128,7 +142,7 @@ function DeviceFrame({ variant, imageUrl, title, fieldName }: DeviceFrameProps) 
           size="small"
           label={fieldName}
           variant="outlined"
-          sx={{ mt: 0.75, maxWidth: isMobile ? 150 : 320 }}
+          sx={{ mt: 0.75, maxWidth: frameWidth }}
         />
       )}
     </Box>

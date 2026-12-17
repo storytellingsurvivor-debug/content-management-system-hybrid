@@ -6,6 +6,8 @@ import {
   Box,
   Button,
   Chip,
+  IconButton,
+  Tooltip,
   MenuItem,
   Paper,
   Stack,
@@ -14,6 +16,8 @@ import {
   ToggleButtonGroup,
   Typography,
 } from "@mui/material";
+import VisibilityRounded from "@mui/icons-material/VisibilityRounded";
+import PaletteRounded from "@mui/icons-material/PaletteRounded";
 import {
   settingKey,
   settingState,
@@ -26,6 +30,11 @@ import {
 export interface WallOption {
   id: number;
   label: string;
+  language: string | null;
+  mobileUrl: string;
+  desktopUrl: string;
+  mobileField: string | null;
+  desktopField: string | null;
 }
 
 export interface SettingPair {
@@ -47,6 +56,7 @@ interface CampaignAdSettingsPanelProps {
   selectedAdId: string;
   onSelectAd: (id: string) => void;
   onWrite: (pairs: SettingPair[], state: CampaignAdWallState) => void;
+  onPreview: (pair: SettingPair) => void;
 }
 
 const STATE_COLORS: Record<CampaignAdWallState, "default" | "success" | "error"> = {
@@ -72,6 +82,7 @@ export function CampaignAdSettingsPanel({
   selectedAdId,
   onSelectAd,
   onWrite,
+  onPreview,
 }: CampaignAdSettingsPanelProps) {
   const [selectedWallId, setSelectedWallId] = useState("");
   const [search, setSearch] = useState("");
@@ -233,6 +244,8 @@ export function CampaignAdSettingsPanel({
                 <Stack spacing={0.5} sx={{ maxHeight: 420, overflowY: "auto", pr: 1 }}>
                   {items.map((item) => {
                     const state = stateOf(item.pair);
+                    const row = byPair.get(settingKey(item.pair.campaignId, item.pair.wallId));
+                    const hasColors = !!(row?.text_color || row?.bg_color);
                     return (
                       <Box
                         key={item.key}
@@ -248,7 +261,17 @@ export function CampaignAdSettingsPanel({
                         <Typography variant="body2" sx={{ flex: 1, minWidth: 0 }} noWrap>
                           {item.label}
                         </Typography>
+                        {hasColors && (
+                          <Tooltip title={`Custom colors on this wall: ${row?.text_color ?? "inherit"} on ${row?.bg_color ?? "inherit"}`}>
+                            <PaletteRounded fontSize="small" color="action" />
+                          </Tooltip>
+                        )}
                         <Chip size="small" color={STATE_COLORS[state]} label={WALL_STATE_LABELS[state]} />
+                        <Tooltip title="Preview on this wall">
+                          <IconButton size="small" onClick={() => onPreview(item.pair)} aria-label="Preview">
+                            <VisibilityRounded fontSize="small" />
+                          </IconButton>
+                        </Tooltip>
                         <ToggleButtonGroup
                           size="small"
                           exclusive

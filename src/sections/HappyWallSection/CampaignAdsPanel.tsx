@@ -54,6 +54,13 @@ import {
   type SettingsMode,
   type WallOption,
 } from "./CampaignAdSettingsPanel";
+import { CampaignWallPreview } from "./CampaignWallPreview";
+import {
+  detectBackgroundFields,
+  detectLanguageField,
+  inferWallColumns,
+} from "@/lib/happyWallSchema";
+import type { BlogRow } from "@/types/blog";
 
 interface CampaignAdsPanelProps {
   isConnected: boolean;
@@ -84,11 +91,35 @@ type RawSettingRow = Record<string, unknown> & {
   is_enabled: boolean;
 };
 
-type RawWallRow = {
-  id: number;
-  slug?: string | null;
-  title_or_description?: string | null;
-};
+const COLOR_CHECK_HINT = (table: string) =>
+  `The database refused the colors: ${table} only allows empty text_color / bg_color. Run docs/sql/campaign-ads-settings-colors.sql in Supabase (STAGING, then PROD) to allow per-wall colors.`;
+
+function str(value: unknown): string {
+  return typeof value === "string" ? value.trim() : "";
+}
+
+// Wall row -> option with what the preview needs (backgrounds + language).
+function toWallOptions(rows: BlogRow[]): WallOption[] {
+  const columns = inferWallColumns(rows[0] ?? null);
+  const bg = detectBackgroundFields(columns);
+  const mobileField = bg.mobile ?? bg.generic;
+  const desktopField = bg.desktop ?? bg.generic;
+  const languageField = detectLanguageField(columns);
+  return rows.map((row) => {
+    const title = str(row.title_or_description);
+    const slug = str(row.slug);
+    const id = Number(row.id);
+    return {
+      id,
+      label: `${title || slug || "Untitled wall"} (#${id})`,
+      language: languageField ? str(row[languageField]) || null : null,
+      mobileUrl: mobileField ? str(row[mobileField]) : "",
+      desktopUrl: desktopField ? str(row[desktopField]) : "",
+      mobileField,
+      desktopField,
+    };
+  });
+}
 
 // Small pill showing the ad with its own colors.
 function AdPreview({
@@ -150,6 +181,8 @@ export function CampaignAdsPanel({
   const [walls, setWalls] = useState<WallOption[]>([]);
   const [settingsMode, setSettingsMode] = useState<SettingsMode>("byAd");
   const [settingsAdId, setSettingsAdId] = useState("");
+  const [previewWallId, setPreviewWallId] = useState("");
+  const [previewAdId, setPreviewAdId] = useState("");
   const [loading, setLoading] = useState(false);
   const [unavailable, setUnavailable] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -176,11 +209,11 @@ export function CampaignAdsPanel({
         .order("id", { ascending: true }),
       client
         .from(tables.settings)
-        .select(`id, campaign_id, ${tables.wallColumn}, is_enabled`)
+        .select(`id, campaign_id, ${tables.wallColumn}, is_enabled, text_color, bg_color`)
         .limit(10000),
       client
         .from(wallTable)
-        .select("id, slug, title_or_description")
+        .select("*")
         .order("id", { ascending: false })
         .limit(2000),
     ]);
@@ -205,6 +238,8 @@ export function CampaignAdsPanel({
           campaign_id: Number(r.campaign_id),
           wall_id: Number(r[tables.wallColumn]),
           is_enabled: r.is_enabled,
+          text_color: typeof r.text_color === "string" ? r.text_color : null,
+          bg_color: typeof r.bg_color === "string" ? r.bg_color : null,
         })),
       );
     }
@@ -215,13 +250,7 @@ export function CampaignAdsPanel({
       );
       setWalls([]);
     } else {
-      setWalls(
-        ((wallsResult.data ?? []) as RawWallRow[]).map((w) => {
-          const title = String(w.title_or_description ?? "").trim();
-          const slug = String(w.slug ?? "").trim();
-          return { id: w.id, label: `${title || slug || "Untitled wall"} (#${w.id})` };
-        }),
-      );
+      setWalls(toWallOptions((wallsResult.data ?? []) as BlogRow[]));
     }
   }, [client, tables, wallTable]);
 
@@ -454,6 +483,50 @@ export function CampaignAdsPanel({
       `${label} ${state === "none" ? "cleared" : `set to ${state}`}.`,
       tables.settings,
     );
+  };
+
+  // Per-wall color override; creates the (enabled) row when missing.
+  const saveColors = (pair: SettingPair, text: string | null, bg: string | null) => {
+    const existing = settings.find(
+      (s) => s.campaign_id === pair.campaignId && s.wall_id === pair.wallId,
+    );
+    void run(
+      existing ? "UPDATE" : "INSERT",
+      async () => {
+        const query = existing
+          ? client!
+              .from(tables.settings)
+              .update({ text_color: text, bg_color: bg })
+              .eq("id", existing.id)
+          : client!.from(tables.settings).insert({
+              campaign_id: pair.campaignId,
+              [tables.wallColumn]: pair.wallId,
+              is_enabled: true,
+              text_color: text,
+              bg_color: bg,
+            });
+        const { data, error: writeError } = await query.select("id");
+        if (writeError) {
+          if ((writeError as { code?: string }).code === "23514") {
+            throw new Error(COLOR_CHECK_HINT(tables.settings));
+          }
+          throw writeError;
+        }
+        if (!data || data.length === 0) {
+          throw new Error(RLS_HINT(existing ? "Update" : "Insert", tables.settings));
+        }
+      },
+      `Colors saved for ad #${pair.campaignId} on wall #${pair.wallId}.`,
+      tables.settings,
+    );
+  };
+
+  const openPreview = (pair: SettingPair) => {
+    setPreviewWallId(String(pair.wallId));
+    setPreviewAdId(String(pair.campaignId));
+    document
+      .getElementById("campaign-ad-preview")
+      ?.scrollIntoView({ behavior: "smooth", block: "start" });
   };
 
   const openWallSettings = (row: CampaignAdRow) => {
@@ -701,6 +774,21 @@ export function CampaignAdsPanel({
               selectedAdId={settingsAdId}
               onSelectAd={setSettingsAdId}
               onWrite={writeSettings}
+              onPreview={openPreview}
+            />
+          </Box>
+
+          <Box id="campaign-ad-preview">
+            <CampaignWallPreview
+              walls={walls}
+              ads={rows}
+              settings={settings}
+              wallId={previewWallId}
+              onWallId={setPreviewWallId}
+              adId={previewAdId}
+              onAdId={setPreviewAdId}
+              busy={busy}
+              onSaveColors={saveColors}
             />
           </Box>
         </>
