@@ -75,6 +75,13 @@ function imageSrc(value: unknown): string {
   return /^(https?:\/\/|data:image\/)/i.test(v) ? v : "";
 }
 
+/** A message-count bound typed by the admin: a whole number >= 0, or null (empty / invalid). */
+const toCountBound = (value: string): number | null => {
+  if (value.trim() === "") return null;
+  const n = Number(value);
+  return Number.isInteger(n) && n >= 0 ? n : null;
+};
+
 export interface SelectedWall {
   id: string;
   slug: string;
@@ -214,7 +221,11 @@ export function WallManagerPanel({
     "private",
   );
   const [sortBy, setSortBy] = useState<SortKey>("newest");
-  const [messagesFilter, setMessagesFilter] = useState<"any" | "with" | "without">("any");
+  // Message count range, inclusive; "" = no bound. "0" / "0" = no messages yet.
+  const [messagesMin, setMessagesMin] = useState("");
+  const [messagesMax, setMessagesMax] = useState("");
+  const minMessages = toCountBound(messagesMin);
+  const maxMessages = toCountBound(messagesMax);
   const [eventFilter, setEventFilter] = useState<"any" | "upcoming" | "past" | "none">("any");
   const [choreoFilter, setChoreoFilter] = useState<"any" | "with" | "without">("any");
   const [activeFilter, setActiveFilter] = useState<"any" | "active" | "inactive">("any");
@@ -222,7 +233,8 @@ export function WallManagerPanel({
   const [recapFilter, setRecapFilter] = useState("");
   const filtersActive =
     sortBy !== "newest" ||
-    messagesFilter !== "any" ||
+    minMessages !== null ||
+    maxMessages !== null ||
     eventFilter !== "any" ||
     choreoFilter !== "any" ||
     activeFilter !== "any" ||
@@ -230,7 +242,8 @@ export function WallManagerPanel({
     languageFilter !== "";
   const resetFilters = () => {
     setSortBy("newest");
-    setMessagesFilter("any");
+    setMessagesMin("");
+    setMessagesMax("");
     setEventFilter("any");
     setChoreoFilter("any");
     setActiveFilter("any");
@@ -285,9 +298,10 @@ export function WallManagerPanel({
   // Language + toolbar filters (everything except the visibility tab).
   const passesFilters = (row: BlogRow): boolean => {
     if (languageField && languageFilter && str(row[languageField]) !== languageFilter) return false;
-    if (messagesFilter !== "any" && messageCounts.ready) {
+    if ((minMessages !== null || maxMessages !== null) && messageCounts.ready) {
       const n = countFor(row) ?? 0;
-      if (messagesFilter === "with" ? n === 0 : n > 0) return false;
+      if (minMessages !== null && n < minMessages) return false;
+      if (maxMessages !== null && n > maxMessages) return false;
     }
     if (eventFilter !== "any" && cardFields.eventDay) {
       const t = eventTime(row);
@@ -373,7 +387,17 @@ export function WallManagerPanel({
   const [page, setPage] = useState(1);
   useEffect(
     () => setPage(1),
-    [languageFilter, publicFilter, sortBy, messagesFilter, eventFilter, choreoFilter, activeFilter, recapFilter],
+    [
+      languageFilter,
+      publicFilter,
+      sortBy,
+      minMessages,
+      maxMessages,
+      eventFilter,
+      choreoFilter,
+      activeFilter,
+      recapFilter,
+    ],
   );
   const pageCount = Math.max(1, Math.ceil(filteredRows.length / WALLS_PER_PAGE));
   const safePage = Math.min(page, pageCount);
@@ -482,17 +506,33 @@ export function WallManagerPanel({
               ))}
             </TextField>
             {messageCounts.ready && (
-              <TextField
-                select
-                size="small"
-                label="Messages"
-                value={messagesFilter}
-                onChange={(event) => setMessagesFilter(event.target.value as typeof messagesFilter)}
-              >
-                <MenuItem value="any">Any</MenuItem>
-                <MenuItem value="with">With messages</MenuItem>
-                <MenuItem value="without">No messages yet</MenuItem>
-              </TextField>
+              <>
+                <TextField
+                  type="number"
+                  size="small"
+                  label="Min messages"
+                  placeholder="No min"
+                  value={messagesMin}
+                  onChange={(event) => setMessagesMin(event.target.value)}
+                  error={messagesMin !== "" && minMessages === null}
+                  slotProps={{ htmlInput: { min: 0, step: 1 }, inputLabel: { shrink: true } }}
+                  sx={{ "&&": { minWidth: 120, maxWidth: 140 } }}
+                />
+                <TextField
+                  type="number"
+                  size="small"
+                  label="Max messages"
+                  placeholder="No max"
+                  value={messagesMax}
+                  onChange={(event) => setMessagesMax(event.target.value)}
+                  error={
+                    (messagesMax !== "" && maxMessages === null) ||
+                    (minMessages !== null && maxMessages !== null && maxMessages < minMessages)
+                  }
+                  slotProps={{ htmlInput: { min: 0, step: 1 }, inputLabel: { shrink: true } }}
+                  sx={{ "&&": { minWidth: 120, maxWidth: 140 } }}
+                />
+              </>
             )}
             {cardFields.eventDay && (
               <TextField
