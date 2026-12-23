@@ -15,7 +15,7 @@ export interface WallMessageCounts {
   ready: boolean; // false when there is no message table / FK to count with
 }
 
-// Message count for every wall, so the grid can sort and filter on it.
+// Message count for every wall, so the grid can filter on it.
 // Reads only the FK column of the message table, 1000 rows at a time.
 // `reloadKey` changes (e.g. after Refresh) trigger a recount.
 export function useWallMessageCounts(
