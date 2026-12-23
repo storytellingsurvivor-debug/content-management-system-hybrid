@@ -41,12 +41,15 @@ import { WallCard, type WallCardData } from "./WallCard";
 const WALLS_PER_PAGE = 25;
 const NO_RECAP = "__none__";
 
-type SortKey = "newest" | "oldest" | "most_messages" | "fewest_messages" | "next_event";
+type ActiveFilter = "any" | "active" | "inactive";
+// Filters applied on first load and restored by Reset.
+const DEFAULT_MIN_MESSAGES = "3";
+const DEFAULT_ACTIVE_FILTER: ActiveFilter = "active";
+
+type SortKey = "newest" | "oldest" | "next_event";
 const SORT_OPTIONS: { value: SortKey; label: string }[] = [
   { value: "newest", label: "Newest first" },
   { value: "oldest", label: "Oldest first" },
-  { value: "most_messages", label: "Most messages" },
-  { value: "fewest_messages", label: "Fewest messages" },
   { value: "next_event", label: "Next event day" },
 ];
 
@@ -221,32 +224,28 @@ export function WallManagerPanel({
     "private",
   );
   const [sortBy, setSortBy] = useState<SortKey>("newest");
-  // Message count range, inclusive; "" = no bound. "0" / "0" = no messages yet.
-  const [messagesMin, setMessagesMin] = useState("");
-  const [messagesMax, setMessagesMax] = useState("");
+  // Minimum message count, inclusive; "" = no minimum.
+  const [messagesMin, setMessagesMin] = useState(DEFAULT_MIN_MESSAGES);
   const minMessages = toCountBound(messagesMin);
-  const maxMessages = toCountBound(messagesMax);
   const [eventFilter, setEventFilter] = useState<"any" | "upcoming" | "past" | "none">("any");
   const [choreoFilter, setChoreoFilter] = useState<"any" | "with" | "without">("any");
-  const [activeFilter, setActiveFilter] = useState<"any" | "active" | "inactive">("any");
+  const [activeFilter, setActiveFilter] = useState<ActiveFilter>(DEFAULT_ACTIVE_FILTER);
   // "" = any, NO_RECAP = no recap status set, otherwise an exact status value.
   const [recapFilter, setRecapFilter] = useState("");
   const filtersActive =
     sortBy !== "newest" ||
-    minMessages !== null ||
-    maxMessages !== null ||
+    messagesMin !== DEFAULT_MIN_MESSAGES ||
     eventFilter !== "any" ||
     choreoFilter !== "any" ||
-    activeFilter !== "any" ||
+    activeFilter !== DEFAULT_ACTIVE_FILTER ||
     recapFilter !== "" ||
     languageFilter !== "";
   const resetFilters = () => {
     setSortBy("newest");
-    setMessagesMin("");
-    setMessagesMax("");
+    setMessagesMin(DEFAULT_MIN_MESSAGES);
     setEventFilter("any");
     setChoreoFilter("any");
-    setActiveFilter("any");
+    setActiveFilter(DEFAULT_ACTIVE_FILTER);
     setRecapFilter("");
     setLanguageFilter("");
   };
@@ -281,7 +280,7 @@ export function WallManagerPanel({
     return Array.from(new Set(wall.rows.map((row) => str(row[field])).filter(Boolean))).sort();
   }, [wall.rows, cardFields.recap]);
 
-  // Message count for every wall (not only the visible page) so we can sort/filter on it.
+  // Message count for every wall (not only the visible page) so we can filter on it.
   // Recounted whenever the wall list is reloaded (Refresh).
   const messageCounts = useWallMessageCounts(client, messageTable, table, wall.rows);
   const countFor = (row: BlogRow): number | null => {
@@ -298,10 +297,8 @@ export function WallManagerPanel({
   // Language + toolbar filters (everything except the visibility tab).
   const passesFilters = (row: BlogRow): boolean => {
     if (languageField && languageFilter && str(row[languageField]) !== languageFilter) return false;
-    if ((minMessages !== null || maxMessages !== null) && messageCounts.ready) {
-      const n = countFor(row) ?? 0;
-      if (minMessages !== null && n < minMessages) return false;
-      if (maxMessages !== null && n > maxMessages) return false;
+    if (minMessages !== null && messageCounts.ready && (countFor(row) ?? 0) < minMessages) {
+      return false;
     }
     if (eventFilter !== "any" && cardFields.eventDay) {
       const t = eventTime(row);
@@ -342,12 +339,6 @@ export function WallManagerPanel({
     switch (sortBy) {
       case "oldest":
         sorted.sort((a, b) => byId(a) - byId(b));
-        break;
-      case "most_messages":
-        sorted.sort((a, b) => (countFor(b) ?? 0) - (countFor(a) ?? 0) || byId(b) - byId(a));
-        break;
-      case "fewest_messages":
-        sorted.sort((a, b) => (countFor(a) ?? 0) - (countFor(b) ?? 0) || byId(b) - byId(a));
         break;
       case "next_event": {
         // Upcoming events soonest first, then past events most recent first, then no date.
@@ -392,7 +383,6 @@ export function WallManagerPanel({
       publicFilter,
       sortBy,
       minMessages,
-      maxMessages,
       eventFilter,
       choreoFilter,
       activeFilter,
@@ -496,9 +486,7 @@ export function WallManagerPanel({
               onChange={(event) => setSortBy(event.target.value as SortKey)}
             >
               {SORT_OPTIONS.filter(
-                (o) =>
-                  (messageCounts.ready || !o.value.includes("messages")) &&
-                  (cardFields.eventDay || o.value !== "next_event"),
+                (o) => cardFields.eventDay || o.value !== "next_event",
               ).map((o) => (
                 <MenuItem key={o.value} value={o.value}>
                   {o.label}
@@ -506,33 +494,17 @@ export function WallManagerPanel({
               ))}
             </TextField>
             {messageCounts.ready && (
-              <>
-                <TextField
-                  type="number"
-                  size="small"
-                  label="Min messages"
-                  placeholder="No min"
-                  value={messagesMin}
-                  onChange={(event) => setMessagesMin(event.target.value)}
-                  error={messagesMin !== "" && minMessages === null}
-                  slotProps={{ htmlInput: { min: 0, step: 1 }, inputLabel: { shrink: true } }}
-                  sx={{ "&&": { minWidth: 120, maxWidth: 140 } }}
-                />
-                <TextField
-                  type="number"
-                  size="small"
-                  label="Max messages"
-                  placeholder="No max"
-                  value={messagesMax}
-                  onChange={(event) => setMessagesMax(event.target.value)}
-                  error={
-                    (messagesMax !== "" && maxMessages === null) ||
-                    (minMessages !== null && maxMessages !== null && maxMessages < minMessages)
-                  }
-                  slotProps={{ htmlInput: { min: 0, step: 1 }, inputLabel: { shrink: true } }}
-                  sx={{ "&&": { minWidth: 120, maxWidth: 140 } }}
-                />
-              </>
+              <TextField
+                type="number"
+                size="small"
+                label="Min messages"
+                placeholder="No min"
+                value={messagesMin}
+                onChange={(event) => setMessagesMin(event.target.value)}
+                error={messagesMin !== "" && minMessages === null}
+                slotProps={{ htmlInput: { min: 0, step: 1 }, inputLabel: { shrink: true } }}
+                sx={{ "&&": { minWidth: 120, maxWidth: 140 } }}
+              />
             )}
             {cardFields.eventDay && (
               <TextField
